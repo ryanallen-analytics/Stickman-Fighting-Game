@@ -1,11 +1,12 @@
 """Recover a team's pixel-art logo from a Hoop Land court screenshot.
 
-Used when a logo's original link has died: Hoop Land draws the logo
-pixel-perfect at center court, so this finds its pixel grid, samples one
-color per cell, clears the floor around it, and saves a square PNG.
+Used when a logo's original link has died: Hoop Land draws logos
+pixel-perfect, at center court and on the arrow buttons of other teams'
+screens, so this finds the logo's pixel grid, samples one color per cell,
+clears the background around it, and saves a square PNG.
 
 Usage: python3 recover_logo.py CROP.png OUT.png MIN_PX MAX_PX [all-floor]
-  CROP.png  the logo cut out of a screenshot with some floor around it
+  CROP.png  the logo cut out of a screenshot with some background around it
   MIN_PX/MAX_PX  range to search for the on-screen size of one logo pixel
   all-floor  also clear floor-colored pixels trapped inside the logo
              (only for logos that use no floor colors themselves)
@@ -19,25 +20,28 @@ crop_path, out_path = sys.argv[1:3]
 a = np.array(Image.open(crop_path).convert("RGB")).astype(int)
 H, W, _ = a.shape
 
-def edges(axis):
-    """Positions where the color changes along an axis, pooled over many lines."""
-    diff = np.abs(np.diff(a, axis=axis)).sum(axis=2) > 30
-    return np.nonzero(diff)[1 - axis] + 1 if axis == 1 else np.nonzero(diff)[0] + 1
+def fit_axis(lines, lo, hi):
+    """Pixel size and offset along one axis that best redraw the image from one sample per cell.
 
-def fit_grid(pos, lo, hi):
-    """Pixel size and offset whose grid lines sit closest to the observed color edges."""
+    `lines` holds rows (or columns) of the image as (n, length, 3). For each candidate grid, every
+    screen pixel is predicted by the color at the center of its cell; the right grid predicts the
+    image almost exactly, while a wrong one smears colors across cell borders.
+    """
+    length = lines.shape[1]
+    x = np.arange(length)
     best = None
     for s in np.arange(lo, hi, 0.005):
         for off in np.arange(0, s, 0.25):
-            r = (pos - off) % s
-            score = np.minimum(r, s - r).mean()
-            if best is None or score < best[0]:
-                best = (score, s, off)
+            cell = np.floor((x - off) / s)
+            center = np.clip(np.round(off + (cell + 0.5) * s - 0.5).astype(int), 0, length - 1)
+            err = np.abs(lines - lines[:, center]).sum(axis=2).mean()
+            if best is None or err < best[0]:
+                best = (err, s, off)
     return best[1], best[2]
 
 lo, hi = float(sys.argv[3]), float(sys.argv[4])
-sx, ox = fit_grid(edges(1), lo, hi)
-sy, oy = fit_grid(edges(0), lo, hi)
+sx, ox = fit_axis(a[::3], lo, hi)                        # sample every third row
+sy, oy = fit_axis(a[:, ::3].transpose(1, 0, 2), lo, hi)  # and every third column
 print(f"grid: {sx:.3f} x {sy:.3f} px, offset {ox:.2f}, {oy:.2f}")
 cols = int((W - ox) // sx)
 rows = int((H - oy) // sy)
